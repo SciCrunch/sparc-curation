@@ -97,6 +97,33 @@ class BFPNCacheBase(PrimaryCache, EatCache):
     _xattr_fs_version = b'sparcur.fsversion'
     _local_xattr = b'sparcur.from_local'
 
+    _package_dataset_ids = {}  # only for _download_dataset_id
+
+    def _download_dataset_id(self):
+        """ the downloads endpoint requires the dataset id, for paths in a
+            dataset it comes from the local cache hierarchy for free, paths
+            outside of one, e.g. in the object cache, have no dataset in
+            their metadata so we have to ask the remote, which costs a round
+            trip per package (memoized) so it must never be the common path """
+        dataset_id = self.dataset_id
+        if dataset_id is not None:
+            return dataset_id
+
+        id = self.meta.id
+        if id not in self._package_dataset_ids:
+            log.debug(f'no local dataset for {self}, looking up dataset for {id}')
+            api = self._remote_class._api.bf._api
+            resp = api.session.get(f'{api._host}/packages/{id}')
+            if resp.status_code == 404:
+                msg = (f'{resp.status_code} {resp.reason!r} '
+                       f'when fetching {resp.url}')
+                raise exc.NoRemoteFileWithThatIdError(msg)
+
+            resp.raise_for_status()
+            self._package_dataset_ids[id] = resp.json()['content']['datasetNodeId']
+
+        return self._package_dataset_ids[id]
+
     @classmethod
     def fromLocal(cls, path, update=False):
         existing = path.xattrs()
@@ -434,7 +461,8 @@ class BFPNCacheBase(PrimaryCache, EatCache):
                 self.local_object_cache_path.chmod(0o0644)
 
                 rgen = self._remote_class.get_file_by_id(
-                    meta.id, meta.file_id, **kwargs)
+                    meta.id, meta.file_id, self._download_dataset_id(),
+                    **kwargs)
                 gen = chain(
                     (next(rgen),),
                     self.local_object_cache_path.data)
@@ -450,7 +478,8 @@ class BFPNCacheBase(PrimaryCache, EatCache):
                 # is bound
                 self._remote_class.anchorToCache(self.anchor)
 
-            gen = self._remote_class.get_file_by_id(meta.id, meta.file_id)
+            gen = self._remote_class.get_file_by_id(
+                meta.id, meta.file_id, self._download_dataset_id())
 
         try:
             self.data_headers = next(gen)

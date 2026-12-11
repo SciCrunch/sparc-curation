@@ -178,13 +178,13 @@ class BlackfynnRemote(aug.RemotePath):
             raise FileNotFoundError(msg)
 
     @classmethod
-    def get_file_url(cls, id, file_id):
+    def get_file_url(cls, id, file_id, dataset_id):
         if file_id is not None:
-            return cls._api.get_file_url(id, file_id)
+            return cls._api.get_file_url(id, file_id, dataset_id)
 
     @classmethod
-    def get_file_by_id(cls, id, file_id, ranges=tuple(), expect=None):
-        url = cls.get_file_url(id, file_id)
+    def get_file_by_id(cls, id, file_id, dataset_id, ranges=tuple(), expect=None):
+        url = cls.get_file_url(id, file_id, dataset_id)
 
         if expect is not None:
             up = urlparse(url)
@@ -1204,7 +1204,8 @@ class BlackfynnRemote(aug.RemotePath):
     def _uri_file(self):
         file = self._single_file()
         if file is not None:
-            return file.url
+            # the remote knows its dataset, File.url may not
+            return self.get_file_url(file.pkg_id, file.id, self.dataset_id)
 
     data = property(base_data)
 

@@ -617,9 +617,26 @@ class ApiWrapper:
 
         return thing
 
-    def get_file_url(self, id, file_id, *, retry_limit=3, retry_count=0):
-        resp = self.bf._api.session.get(
-            f'{self.bf._api._host}/packages/{id}/files/{file_id}')
+    _scan_wait_max = 60  # seconds, docs say scans are typically under a minute
+
+    def get_file_url(self, id, file_id, dataset_id, *,
+                     retry_limit=3, retry_count=0, scan_waited=0):
+        """ presigned download url for package id
+
+        NOTE the old /packages/{id}/files/{file_id} endpoint now returns
+        410 so we use api2 /downloads/files/url, it accepts the same token,
+        it only takes a package id so file_id is used for logging only,
+        dataset_id is required, the endpoint authorizes on it and there is
+        no variant without it, callers must already know it because
+        looking it up from the package costs a round trip per file """
+        if dataset_id is None:
+            raise TypeError(f'dataset_id is required to get a url for {id} {file_id}')
+
+        from sparcur.monkey import PENNSIEVE_API2_HOST
+        session = self.bf._api.session
+        resp = session.post(
+            f'{PENNSIEVE_API2_HOST}/downloads/files/url?dataset_id={dataset_id}',
+            json={'packageId': id, 'purpose': 'download'})
         if resp.ok:
             try:
                 resp_json = resp.json()
@@ -630,11 +647,14 @@ class ApiWrapper:
                     raise e
                 else:
                     # try again
-                    return self.get_file_url(id, file_id, retry_limit=retry_limit, retry_count=retry_count + 1)
+                    return self.get_file_url(
+                        id, file_id, dataset_id,
+                        retry_limit=retry_limit, retry_count=retry_count + 1,
+                        scan_waited=scan_waited)
 
         elif resp.status_code == 404:
             msg = (f'{resp.status_code} {resp.reason!r} '
-                   f'when fetching {resp.url}')
+                   f'when fetching {id} {file_id}')
             raise exc.NoRemoteFileWithThatIdError(msg)
         elif resp.status_code == 401:
             # ssl session expires due to extremely large number of files
@@ -642,8 +662,35 @@ class ApiWrapper:
                 resp.raise_for_status()
             else:
                 self.bf.__class__._api = self.bf._api_class(self.organization.id)
-                return self.get_file_url(id, file_id, retry_limit=retry_limit, retry_count=retry_count + 1)
+                return self.get_file_url(
+                    id, file_id, dataset_id,
+                    retry_limit=retry_limit, retry_count=retry_count + 1,
+                    scan_waited=scan_waited)
+        elif resp.status_code == 409 and 'scan_pending' in resp.text:
+            # newly uploaded files are not downloadable until the malware
+            # scan finishes (package state UPLOADED, ~40s after upload) and
+            # there is no way to skip it, wait briefly to cover e.g. a
+            # pipeline run triggered by a metadata upload, after that the
+            # file is not really in the dataset yet
+            if scan_waited >= self._scan_wait_max:
+                msg = (f'{id} {file_id} is not in {dataset_id} yet, '
+                       f'scan still pending after {scan_waited}s')
+                raise exc.NotUploadedToRemoteYetError(msg)
+
+            import time
+            delay = 5
+            log.info(f'{id} scan pending, waiting {delay}s')
+            time.sleep(delay)
+            return self.get_file_url(
+                id, file_id, dataset_id, retry_limit=retry_limit,
+                retry_count=retry_count, scan_waited=scan_waited + delay)
+        elif resp.status_code == 429:
+            # download_limit_reached, retrying will not help
+            msg = f'download limit reached for {id}: {resp.text}'
+            log.critical(msg)
+            resp.raise_for_status()
         else:
+            log.error(f'{resp.status_code} {resp.text[:500]}')
             resp.raise_for_status()
 
         try:

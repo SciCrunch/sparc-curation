@@ -68,6 +68,7 @@ Dataset.timeline = monkey.Dataset_timeline
 Dataset.packages = monkey.packages
 Dataset.packages_raw = monkey.packages_raw
 Dataset._packages = _packages
+File.url = monkey.File_url  # the old pennsieve api File.url endpoint is now 410
 Pennsieve.get = monkey.Blackfynn_get
 DatasetsAPI.get_all = monkey.bind_dga(Dataset)
 #PackagesAPI.get = monkey.PackagesAPI_get

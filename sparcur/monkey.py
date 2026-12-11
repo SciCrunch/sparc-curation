@@ -10,6 +10,8 @@ from urllib3.util.retry import Retry
 from .config import auth
 from sparcur.utils import log
 
+PENNSIEVE_API2_HOST = 'https://api2.pennsieve.io'
+
 
 def _get_json(self, url, *, retry_limit=3, retry_count=0):
     session = self._api.session
@@ -121,6 +123,27 @@ def File_download(self, destination):  # FIXME not clear that we use this?
     self.local_path = f_local
 
     return f_local
+
+
+@property
+def File_url(self):
+    """ replacement for the old pennsieve api File.url which used the now 410
+        /packages/{id}/files/{file_id} endpoint """
+    self._check_exists()
+    session = self._api.session
+    dataset = getattr(self, 'dataset', None)
+    dataset_id = dataset if isinstance(dataset, str) else getattr(dataset, 'id', None)
+    if dataset_id is None:
+        # the downloads endpoint requires the dataset id and looking it
+        # up from the package costs a round trip per file
+        msg = f'File.url requires File.dataset to be set {self}'
+        raise ValueError(msg)
+
+    resp = session.post(
+        f'{PENNSIEVE_API2_HOST}/downloads/files/url?dataset_id={dataset_id}',
+        json={'packageId': self.pkg_id, 'purpose': 'download'})
+    resp.raise_for_status()
+    return resp.json()['url']
 
 
 def PackagesAPI_get(self, pkg, include='files,source'):
