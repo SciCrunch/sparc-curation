@@ -620,7 +620,7 @@ class ApiWrapper:
     _scan_wait_max = 60  # seconds, docs say scans are typically under a minute
 
     def get_file_url(self, id, file_id, dataset_id, *,
-                     retry_limit=3, retry_count=0, scan_waited=0):
+                     retry_limit=3, retry_count=0, scan_waited=0, reauthed=False):
         """ presigned download url for package id
 
         NOTE the old /packages/{id}/files/{file_id} endpoint now returns
@@ -650,14 +650,16 @@ class ApiWrapper:
                     return self.get_file_url(
                         id, file_id, dataset_id,
                         retry_limit=retry_limit, retry_count=retry_count + 1,
-                        scan_waited=scan_waited)
+                        scan_waited=scan_waited, reauthed=reauthed)
 
         elif resp.status_code == 404:
             msg = (f'{resp.status_code} {resp.reason!r} '
                    f'when fetching {id} {file_id}')
             raise exc.NoRemoteFileWithThatIdError(msg)
-        elif resp.status_code == 401:
+        elif resp.status_code == 401 or (resp.status_code == 403 and not reauthed):
             # ssl session expires due to extremely large number of files
+            # api2 answers an expired token with 403 not 401, but 403 also
+            # means no access to the dataset so only reauth once for it
             if retry_count >= retry_limit:
                 resp.raise_for_status()
             else:
@@ -666,7 +668,7 @@ class ApiWrapper:
                 return self.get_file_url(
                     id, file_id, dataset_id,
                     retry_limit=retry_limit, retry_count=retry_count + 1,
-                    scan_waited=scan_waited)
+                    scan_waited=scan_waited, reauthed=True)
         elif resp.status_code == 409 and 'scan_pending' in resp.text:
             # newly uploaded files are not downloadable until the malware
             # scan finishes (package state UPLOADED, ~40s after upload) and
@@ -684,7 +686,8 @@ class ApiWrapper:
             time.sleep(delay)
             return self.get_file_url(
                 id, file_id, dataset_id, retry_limit=retry_limit,
-                retry_count=retry_count, scan_waited=scan_waited + delay)
+                retry_count=retry_count, scan_waited=scan_waited + delay,
+                reauthed=reauthed)
         elif resp.status_code == 429:
             # download_limit_reached, retrying will not help
             msg = f'download limit reached for {id}: {resp.text}'
