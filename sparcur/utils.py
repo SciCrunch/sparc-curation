@@ -661,7 +661,8 @@ class ApiWrapper:
             if retry_count >= retry_limit:
                 resp.raise_for_status()
             else:
-                self.bf.__class__._api = self.bf._api_class(self.organization.id)
+                # refresh the token in place, all objects share this session
+                self.bf._api.authenticate(self.organization.id)
                 return self.get_file_url(
                     id, file_id, dataset_id,
                     retry_limit=retry_limit, retry_count=retry_count + 1,
